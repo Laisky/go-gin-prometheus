@@ -102,6 +102,8 @@ type Prometheus struct {
 
 	// gin.Context string to use as a prometheus URL label
 	URLLabelFromContext string
+
+	boundedLabels *boundedRequestLabels
 }
 
 // PrometheusPushGateway contains the configuration for pushing to a Prometheus pushgateway (optional)
@@ -380,17 +382,23 @@ func (p *Prometheus) HandlerFunc() gin.HandlerFunc {
 		elapsed := float64(time.Since(start)) / float64(time.Second)
 		resSz := float64(c.Writer.Size())
 
-		url := p.ReqCntURLLabelMappingFn(c)
-		// jlambert Oct 2018 - sidecar specific mod
-		if len(p.URLLabelFromContext) > 0 {
-			u, found := c.Get(p.URLLabelFromContext)
-			if !found {
-				u = "unknown"
+		method, host := c.Request.Method, c.Request.Host
+		var url string
+		if p.boundedLabels != nil {
+			url, method, host = p.boundedLabels.labels(c)
+		} else {
+			url = p.ReqCntURLLabelMappingFn(c)
+			// jlambert Oct 2018 - sidecar specific mod
+			if len(p.URLLabelFromContext) > 0 {
+				u, found := c.Get(p.URLLabelFromContext)
+				if !found {
+					u = "unknown"
+				}
+				url = u.(string)
 			}
-			url = u.(string)
 		}
-		p.reqDur.WithLabelValues(status, c.Request.Method, url).Observe(elapsed)
-		p.reqCnt.WithLabelValues(status, c.Request.Method, c.HandlerName(), c.Request.Host, url).Inc()
+		p.reqDur.WithLabelValues(status, method, url).Observe(elapsed)
+		p.reqCnt.WithLabelValues(status, method, c.HandlerName(), host, url).Inc()
 		p.reqSz.Observe(float64(reqSz))
 		p.resSz.Observe(resSz)
 	}
